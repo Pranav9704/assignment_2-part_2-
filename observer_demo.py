@@ -1,15 +1,16 @@
 """
 observer_demo.py
-Observer Design Pattern — Marks Update Notification
+Observer pattern - marks update notifications
 Task 2.3d
 
-Components:
-  MarksUpdateNotifier  — Subject: holds a list of observers and notifies them.
-  MarksObserver        — Abstract observer interface.
-  EmailNotifier        — Concrete observer: sends an email on marks update.
-  AuditLogNotifier     — Concrete observer: writes an audit log entry.
+Pieces:
+  MarksUpdateNotifier  - the subject: keeps a list of observers and pings them
+  MarksObserver        - abstract observer interface
+  EmailNotifier        - concrete observer, sends an email on a marks update
+  AuditLogNotifier     - concrete observer, writes an audit log entry
 
-README section is at the bottom of this file (also duplicated in README.md).
+The write-up on why this pattern makes sense here is at the bottom of
+the file (also in README.md).
 """
 
 from __future__ import annotations
@@ -19,39 +20,39 @@ from typing import List
 
 
 # =============================================================
-# Observer Interface
+# Observer interface
 # =============================================================
 
 class MarksObserver(ABC):
     """
-    Abstract base class for all marks-update observers.
+    Base class for anything that wants to know when marks change.
 
-    Every concrete observer must implement update(), which the subject
-    calls whenever a student's marks change.
+    Every observer just needs update() - that's what the subject
+    calls whenever a student's marks get updated.
     """
 
     @abstractmethod
     def update(self, student_id: int, new_marks: float) -> None:
         """
-        React to a marks-update event.
+        Handle a marks-update event.
 
-        :param student_id: The ID of the student whose marks changed.
-        :param new_marks:  The new marks value (0.0 – 100.0).
+        :param student_id: whose marks changed.
+        :param new_marks:  the new value (0.0-100.0).
         """
         ...
 
 
 # =============================================================
-# Concrete Observers
+# Concrete observers
 # =============================================================
 
 class EmailNotifier(MarksObserver):
     """
-    Observer that sends an email notification when marks are updated.
+    Sends an email when marks get updated.
 
-    In production this would call the Email Notification Service via
-    its REST API or place a message on a queue.  Here it prints to
-    stdout to demonstrate the notification without infrastructure.
+    In a real system this would hit the Email Notification Service's
+    REST API or drop a message on a queue. Here it just prints, so the
+    behavior's visible without needing actual infrastructure.
     """
 
     def update(self, student_id: int, new_marks: float) -> None:
@@ -64,15 +65,15 @@ class EmailNotifier(MarksObserver):
 
 class AuditLogNotifier(MarksObserver):
     """
-    Observer that records every marks change in the audit log.
+    Logs every marks change to the audit trail.
 
-    Keeps the Admin Panel decoupled from audit-log implementation details.
-    The audit log service can be replaced or extended without modifying
-    the Admin Panel or the EmailNotifier.
+    Keeps the Admin Panel from having to know anything about how
+    the audit log actually works - it can be swapped out or extended
+    later without touching Admin Panel or EmailNotifier code.
     """
 
     def __init__(self) -> None:
-        # In-memory audit log for demonstration; replace with DB write.
+        # in-memory for the demo, would be a DB write in practice
         self._log: List[str] = []
 
     def update(self, student_id: int, new_marks: float) -> None:
@@ -86,26 +87,26 @@ class AuditLogNotifier(MarksObserver):
         print(entry)
 
     def get_log(self) -> List[str]:
-        """Return all audit log entries (for inspection in tests)."""
+        """Return all audit log entries (handy for checking things in tests)."""
         return list(self._log)
 
 
 # =============================================================
-# Subject (Notifier)
+# Subject (the notifier)
 # =============================================================
 
 class MarksUpdateNotifier:
     """
-    Subject in the Observer pattern.
+    The subject side of the Observer pattern.
 
-    The Admin Panel holds a reference to this notifier.  When admin
-    code updates a student's marks it calls notify_all(), which
-    propagates the event to every registered observer.
+    Admin Panel code holds onto one of these. Whenever it updates a
+    student's marks, it calls notify_all(), and this fans the event
+    out to whoever's registered.
 
-    The Admin Panel knows nothing about email sending or audit logging —
-    it only knows the MarksUpdateNotifier interface.  Adding a new
-    notification channel (e.g., SMS) requires only a new observer class
-    and one call to register(); no Admin Panel code changes.
+    The Admin Panel doesn't know or care about email sending or audit
+    logging - it just knows about this notifier. Adding something new,
+    like SMS notifications, is just a new observer class plus a call
+    to register() - nothing in the Admin Panel needs to change.
     """
 
     def __init__(self) -> None:
@@ -113,9 +114,9 @@ class MarksUpdateNotifier:
 
     def register(self, observer: MarksObserver) -> None:
         """
-        Register an observer to receive marks-update events.
+        Register an observer to start receiving marks-update events.
 
-        :param observer: Any object that implements MarksObserver.
+        :param observer: anything implementing MarksObserver.
         """
         if observer not in self._observers:
             self._observers.append(observer)
@@ -123,20 +124,20 @@ class MarksUpdateNotifier:
 
     def deregister(self, observer: MarksObserver) -> None:
         """
-        Remove an observer so it no longer receives updates.
+        Stop sending updates to an observer.
 
-        :param observer: The observer to remove.
-        :raises ValueError: If the observer was not registered.
+        :param observer: the observer to remove.
+        :raises ValueError: if it wasn't registered in the first place.
         """
-        self._observers.remove(observer)  # raises ValueError if absent
+        self._observers.remove(observer)  # raises ValueError if it's not there
         print(f"[MarksUpdateNotifier] Deregistered: {type(observer).__name__}")
 
     def notify_all(self, student_id: int, new_marks: float) -> None:
         """
-        Notify every registered observer of a marks change.
+        Push a marks-change event out to every registered observer.
 
-        :param student_id: The student whose marks were updated.
-        :param new_marks:  The new marks value.
+        :param student_id: whose marks changed.
+        :param new_marks:  the new value.
         """
         print(
             f"\n[MarksUpdateNotifier] Notifying {len(self._observers)} observer(s) "
@@ -147,95 +148,95 @@ class MarksUpdateNotifier:
 
     def update_marks(self, student_id: int, new_marks: float) -> None:
         """
-        Simulate the Admin Panel updating a student's marks.
+        Stand-in for the Admin Panel actually updating a student's marks.
 
-        In production this method would:
-          1. Call the database (via a repository) to persist the new marks.
-          2. Call notify_all() to dispatch the event to observers.
+        In production this would:
+          1. Save the new marks via a repository/database call.
+          2. Call notify_all() to let observers know.
 
-        :param student_id: The student to update.
-        :param new_marks:  The new marks value (0.0 – 100.0).
-        :raises ValueError: If new_marks is outside [0, 100].
+        :param student_id: student being updated.
+        :param new_marks:  new marks value (0.0-100.0).
+        :raises ValueError: if new_marks isn't in [0, 100].
         """
         if not (0.0 <= new_marks <= 100.0):
             raise ValueError(f"Marks must be 0–100; got {new_marks}.")
 
-        # --- Persist to database (simulated) ---
+        # --- pretend to save to the database ---
         print(
             f"\n[AdminPanel] Persisting marks update: "
             f"student={student_id}, marks={new_marks:.2f}"
         )
 
-        # --- Notify all observers ---
+        # --- let everyone registered know ---
         self.notify_all(student_id, new_marks)
 
 
 # =============================================================
-# Demonstration
+# Demo
 # =============================================================
 
 if __name__ == "__main__":
-    # Create the subject
+    # set up the subject
     notifier = MarksUpdateNotifier()
 
-    # Create observers
+    # set up the observers
     email_notifier = EmailNotifier()
     audit_log_notifier = AuditLogNotifier()
 
-    # Register both observers
+    # register both
     notifier.register(email_notifier)
     notifier.register(audit_log_notifier)
 
-    # Admin updates marks for student 101
+    # admin updates student 101's marks
     notifier.update_marks(student_id=101, new_marks=88.5)
 
-    # Admin updates marks for student 102
+    # and student 102's
     notifier.update_marks(student_id=102, new_marks=54.0)
 
-    # Deregister the email notifier (e.g., student opted out of emails)
+    # student opts out of emails, so drop that observer
     print()
     notifier.deregister(email_notifier)
 
-    # Only the audit log is notified this time
+    # only the audit log gets notified now
     notifier.update_marks(student_id=103, new_marks=71.0)
 
-    # Show audit log
+    # dump the audit log
     print("\n--- Audit Log ---")
     for entry in audit_log_notifier.get_log():
         print(entry)
 
 
 # =============================================================
-# README section — Observer Pattern Rationale
-# (also present in README.md)
+# Why Observer pattern here (also in README.md)
 # =============================================================
 """
-Observer Pattern — Role in Keeping the Admin Panel Loosely Coupled
+Observer pattern - keeping the Admin Panel loosely coupled
 
-The Admin Panel's sole responsibility when updating marks is to persist
-the change and announce that the change occurred.  It must not know
-how that announcement is acted upon.
+When it comes to updating marks, the Admin Panel's only job is to save
+the change and announce that it happened. It shouldn't need to know
+what happens after that announcement goes out.
 
-Without the Observer pattern, the Admin Panel would call
-EmailService.send() and AuditLogService.write() directly.  Every new
-notification channel (SMS, push notification, webhook) would require
-modifying Admin Panel code, violating both SRP and OCP.
+Without Observer, the Admin Panel would be calling EmailService.send()
+and AuditLogService.write() directly. Every time you wanted a new
+channel - SMS, push notifications, a webhook, whatever - you'd be back
+in Admin Panel code again, which breaks SRP and OCP pretty fast.
 
-With the Observer pattern:
-  - The Admin Panel holds a reference only to MarksUpdateNotifier.
+With Observer instead:
+  - The Admin Panel only holds a reference to MarksUpdateNotifier.
   - EmailNotifier and AuditLogNotifier register themselves as observers.
   - When marks change, MarksUpdateNotifier.notify_all() calls
-    observer.update() on each registered observer in turn.
-  - Adding a new channel means writing a new observer class and calling
-    register() — no Admin Panel code changes.
-  - Removing a channel (e.g., a student opts out of emails) means calling
-    deregister() at runtime — again, no Admin Panel changes.
+    observer.update() on each one in turn.
+  - A new channel just means a new observer class and a call to
+    register() - no changes needed in the Admin Panel.
+  - Dropping a channel (say, a student opts out of emails) is just a
+    deregister() call at runtime - again, nothing in the Admin Panel
+    has to change.
 
-This design satisfies:
-  - SRP: the Admin Panel is responsible for business logic only;
-    notification delivery is the observer's responsibility.
-  - OCP: new observers extend the notification system without modifying
-    the subject or existing observers.
-  - DIP: the Admin Panel depends on the MarksObserver abstraction,
-    not on concrete EmailNotifier or AuditLogNotifier classes.
+What this buys you:
+  - SRP: the Admin Panel sticks to business logic; delivering
+    notifications is the observer's job.
+  - OCP: new observers extend the system without touching the subject
+    or any of the existing observers.
+  - DIP: the Admin Panel only depends on the MarksObserver abstraction,
+    never on EmailNotifier or AuditLogNotifier directly.
 """
