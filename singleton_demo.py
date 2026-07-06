@@ -1,12 +1,12 @@
 """
 singleton_demo.py
-Singleton Design Pattern — DatabaseConnection
+Singleton pattern - DatabaseConnection
 Task 2.3c
 
-Guarantees exactly one shared DatabaseConnection instance throughout
-the application lifecycle, even under concurrent access.
+Makes sure there's exactly one shared DatabaseConnection instance for
+the whole app, even with multiple threads hitting it at once.
 
-Thread-safety mechanism: double-checked locking using threading.Lock.
+Thread safety comes from double-checked locking with threading.Lock.
 """
 
 import threading
@@ -17,80 +17,82 @@ class DatabaseConnection:
     """
     Singleton database connection for SARS.
 
-    Only one instance of this class is ever created.  All services that
-    need a database connection call DatabaseConnection.get_instance() and
-    receive the same shared object.
+    Only one instance of this ever gets created. Any service that
+    needs a connection calls DatabaseConnection.get_instance() and
+    gets back the same shared object every time.
 
-    WHY NAIVE LAZY INITIALISATION FAILS UNDER CONCURRENCY:
-    Without a lock, two threads can both pass the `if cls._instance is None`
-    check at almost the same moment (before either has finished creating the
-    object).  Both threads then proceed to create a new instance, and the
-    second overwrites the first.  The result is two separate connection
-    objects in flight simultaneously — violating the Singleton guarantee and
-    potentially opening two real database connections, exhausting the
-    connection pool, or corrupting shared state.
+    WHY THE NAIVE VERSION BREAKS UNDER CONCURRENCY:
+    Without a lock, two threads can both slip past the
+    `if cls._instance is None` check at basically the same moment,
+    before either one has actually finished building the object. Both
+    go ahead and create a new instance, and whichever finishes second
+    just overwrites the first. Now you've got two connection objects
+    floating around at once - which defeats the whole point of a
+    Singleton, and in a real system could mean opening two actual DB
+    connections, burning through the connection pool, or corrupting
+    shared state.
     """
 
-    # Class-level slot for the single instance; starts as None.
+    # holds the one instance; nothing yet at class definition time
     _instance: Optional["DatabaseConnection"] = None
 
-    # A class-level lock used to serialise the critical initialisation section.
-    # Created once at class definition time, so it is itself a singleton.
+    # lock used to guard the critical section where the instance gets created
+    # (this itself only gets created once, when the class is defined)
     _lock: threading.Lock = threading.Lock()
 
     def __init__(self) -> None:
         """
-        Initialise the connection.
+        Set up the connection.
 
-        In a real system this would open a connection pool to the database
-        using psycopg2, SQLAlchemy, or a similar driver.
-        The constructor is intentionally left lightweight here.
+        A real implementation would open an actual connection pool
+        here (psycopg2, SQLAlchemy, whatever driver). Keeping it
+        lightweight for this demo.
         """
-        # Simulate a connection handle (replace with real driver call).
+        # stand-in for a real connection handle
         self._connection_handle: str = "DB_CONNECTION_OPEN"
         print("[DatabaseConnection] New connection object created.")
 
     @classmethod
     def get_instance(cls) -> "DatabaseConnection":
         """
-        Return the single shared DatabaseConnection instance.
+        Get the one shared DatabaseConnection instance.
 
-        Uses double-checked locking:
-          1. First check (outside the lock) — fast path for the common case
-             where the instance already exists.  Avoids acquiring the lock on
-             every call after initialisation, which would be a bottleneck at
-             50,000 concurrent users.
-          2. Acquire the lock — only reached by threads that saw None on the
-             first check.
-          3. Second check (inside the lock) — necessary because two threads
-             could both pass the first check before either acquires the lock.
-             The second check ensures only the first thread to acquire the
-             lock creates the instance; subsequent threads see it already set.
+        This is double-checked locking:
+          1. First check (no lock yet) - the fast path for the common
+             case where the instance already exists. Skips grabbing
+             the lock on every single call once things are initialized,
+             which matters a lot at something like 50,000 concurrent users.
+          2. Grab the lock - only threads that saw None on the first
+             check get this far.
+          3. Second check (now inside the lock) - needed because two
+             threads could both have passed the first check before
+             either got the lock. This second check makes sure only
+             whichever thread grabs the lock first actually builds the
+             instance; anyone after that just sees it's already set.
         """
-        # --- First check (unsynchronised fast path) ---
+        # --- fast path, no locking ---
         if cls._instance is None:                   # (1) fast path
-            with cls._lock:                         # (2) acquire lock
-                # --- Second check (synchronised slow path) ---
-                if cls._instance is None:           # (3) re-check under lock
-                    cls._instance = cls()           # Create the sole instance
-        return cls._instance                        # Always returns the same object
+            with cls._lock:                         # (2) grab the lock
+                # --- slow path, now safely inside the lock ---
+                if cls._instance is None:           # (3) check again
+                    cls._instance = cls()           # only one thread gets here
+        return cls._instance                        # always the same object
 
     def get_connection(self) -> str:
         """
-        Return the shared connection handle.
+        Get the shared connection handle.
 
-        In production this returns a live database connection or a
-        connection pool object (e.g., psycopg2.connection,
-        sqlalchemy.engine.Engine).
+        In production this would return a live connection or a pool
+        object (psycopg2.connection, sqlalchemy.engine.Engine, etc).
 
-        :return: The active database connection handle.
+        :return: the active connection handle.
         """
         return self._connection_handle
 
     def close(self) -> None:
         """
         Close the connection and reset the singleton so it can be
-        re-initialised (useful in tests).
+        rebuilt from scratch - mainly useful in tests.
         """
         self._connection_handle = "DB_CONNECTION_CLOSED"
         DatabaseConnection._instance = None
@@ -98,11 +100,11 @@ class DatabaseConnection:
 
 
 # =============================================================
-# Demonstration: concurrent access produces a single instance
+# Demo: hammer it with threads, still get one instance
 # =============================================================
 
 def worker(thread_id: int, results: list) -> None:
-    """Thread worker that fetches the DatabaseConnection instance."""
+    """Thread worker that just grabs the DatabaseConnection instance."""
     instance = DatabaseConnection.get_instance()
     results.append((thread_id, id(instance)))
 
@@ -119,7 +121,7 @@ if __name__ == "__main__":
     for t in threads:
         t.join()
 
-    # All threads must hold the same object (same id()).
+    # every thread should have gotten the exact same object (same id())
     ids = {r[1] for r in results}
     print(f"\nInstances created: {len(ids)}  (expected: 1)")
     assert len(ids) == 1, "SINGLETON VIOLATED — multiple instances detected!"
