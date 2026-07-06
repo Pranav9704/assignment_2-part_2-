@@ -9,31 +9,31 @@
 
 **Functional Requirements**
 
-1. Students can log in using their university credentials and view their marks for each enrolled course.
-2. Students can browse the course catalogue and enroll in or drop courses, subject to eligibility rules (e.g., prerequisites met, capacity not exceeded).
-3. Administrators can create, update, and delete student records, course records, and faculty assignments through the Admin Panel.
+1. Students log in with their university credentials and can view their marks for each course they're enrolled in.
+2. Students can browse the course catalogue and enroll in or drop courses, as long as they meet eligibility rules (prerequisites, course capacity, etc).
+3. Admins can create, update, and delete student records, course records, and faculty assignments through the Admin Panel.
 
 **Non-Functional Requirements**
 
-| Requirement | Primary Design Principle | Explanation |
+| Requirement | Primary Design Principle | Why it matters |
 |---|---|---|
-| The system must support at least 50,000 concurrent users during result publication with a response time under two seconds. | **Scalability** | The system must grow its capacity to match sudden demand spikes without degrading user experience. |
-| The system must maintain 99.9% uptime, including during exam result days, with no single point of failure in the core data path. | **Availability** | Students and administrators must be able to access the system at all times; downtime during result publication has severe consequences. |
-| All authentication tokens must use industry-standard encryption; student data must never be exposed across session boundaries; all admin actions must be logged. | **Security** | The system holds sensitive academic records; unauthorised access or data leakage carries legal and reputational risk. |
+| Needs to handle at least 50,000 concurrent users during result publication, staying under a two-second response time. | **Scalability** | Capacity has to grow fast to match sudden spikes without users noticing any slowdown. |
+| 99.9% uptime, including on exam result days, with no single point of failure anywhere in the core data path. | **Availability** | Students and admins need access at all times — going down during result publication would be a genuinely bad day. |
+| Auth tokens need industry-standard encryption, student data must never leak across session boundaries, and every admin action gets logged. | **Security** | This system holds sensitive academic records — a leak here isn't just embarrassing, it's a legal problem. |
 
 ---
 
-### 2.1b — Monolithic vs Microservices Architecture
+### 2.1b — Monolith vs Microservices
 
-| Dimension | Monolithic | Microservices |
+| Dimension | Monolith | Microservices |
 |---|---|---|
-| **Independent deployment** | The entire application must be built and deployed as a single unit; a change to the Admin Panel requires redeploying the whole system, increasing deployment risk. | Each service (Authentication, Student Portal, Admin Panel, Email Notification) is deployed independently; a fix to one service does not require touching the others. |
-| **Fault isolation** | A memory leak or unhandled exception in one module (e.g., the Admin Panel during bulk imports) can crash the entire process, taking down the Student Portal for all 50,000 users. | A crashed Email Notification service does not affect the Student Portal; failures are contained within service boundaries. |
-| **Management complexity** | Lower initial complexity: one codebase, one deployment pipeline, one set of logs. Suitable for small teams and early-stage products. | Higher operational complexity: separate CI/CD pipelines, service discovery, inter-service networking, distributed tracing, and container orchestration (e.g., Kubernetes) are all required. |
+| **Independent deployment** | Everything gets built and deployed as one unit — even a small Admin Panel change means redeploying the whole system, which adds risk every time. | Each service (Auth, Student Portal, Admin Panel, Email Notification) deploys on its own; fixing one doesn't mean touching the others. |
+| **Fault isolation** | A memory leak or unhandled exception in one module — say, the Admin Panel choking on a bulk import — can crash the entire process, and now 50,000 students can't get to the Student Portal either. | Email Notification crashing doesn't touch the Student Portal at all — failures stay contained to whichever service they happened in. |
+| **Management complexity** | Simpler to start with: one codebase, one deployment pipeline, one place to check logs. Fine for small teams or an early-stage product. | More moving parts operationally — separate CI/CD per service, service discovery, inter-service networking, distributed tracing, and something like Kubernetes to orchestrate it all. |
 
-**Recommendation: Microservices**
+**Going with: Microservices**
 
-At 50,000 concurrent users, the risk of a single point of failure in a monolith is too high. A fault in the Admin Panel's bulk-import job could bring down the Student Portal at the exact moment students are checking their results. Microservices allow the Student Portal to remain operational even when supporting services (Email, Audit Log) fail. Independent deployment also means the team can scale only the services under peak load — typically the Student Portal and Authentication — without scaling the Admin Panel, reducing infrastructure cost. The operational overhead of microservices is justified at this scale, particularly when combined with a container orchestration platform.
+At 50,000 concurrent users, a monolith's single point of failure is just too risky. A bug in the Admin Panel's bulk-import job could take down the Student Portal at the exact moment everyone's checking their results — that's about the worst possible timing. Microservices mean the Student Portal keeps running even if something like Email or Audit Log falls over. Independent deployment also means you only need to scale what's actually under load — usually the Student Portal and Authentication — instead of scaling the Admin Panel too, which saves on infrastructure cost. The extra operational overhead is worth it at this scale, especially paired with a container orchestration platform.
 
 ---
 
@@ -41,16 +41,16 @@ At 50,000 concurrent users, the risk of a single point of failure in a monolith 
 
 ### 2.2a — Main Components and Responsibilities
 
-| Component | Single Responsibility | Interface Exposed |
+| Component | Job | Interface |
 |---|---|---|
-| **API Gateway** | Routes all incoming HTTP requests to the correct downstream service; handles TLS termination and rate limiting. | REST API (HTTPS) — the only entry point for all clients. |
-| **Authentication Service** | Validates credentials, issues and verifies JWT tokens, manages session state. | REST API (`/auth/login`, `/auth/logout`, `/auth/verify`). |
-| **Student Portal Service** | Allows authenticated students to view their marks and enroll in or drop courses. | REST API (`/students/{id}/marks`, `/enrollments`). |
-| **Admin Panel Service** | Allows administrators to manage students, courses, and faculty; triggers notifications on data changes. | REST API (`/admin/students`, `/admin/courses`, `/admin/faculty`). |
-| **Email Notification Service** | Sends email notifications when marks are updated or enrollment status changes. | Asynchronous message consumer (subscribes to an internal event queue) and REST API for synchronous fallback. |
-| **Audit Log Service** | Records every admin action with a timestamp, actor ID, and changed fields for compliance and debugging. | Asynchronous message consumer (subscribes to the same admin-action event queue). |
-| **Relational Database (Primary + Replica)** | Persists all student, course, enrollment, and marks data with ACID guarantees. | SQL query interface (accessed only by service-layer DAOs; never directly by the presentation layer). |
-| **Shared Cache (Redis)** | Stores session tokens and frequently read data (e.g., published result sets) to reduce database load at peak. | Key-value GET/SET API called by individual services. |
+| **API Gateway** | Routes every incoming HTTP request to the right service downstream; handles TLS termination and rate limiting. | REST API (HTTPS) — the one entry point for all clients. |
+| **Authentication Service** | Checks credentials, issues and verifies JWTs, manages session state. | REST API (`/auth/login`, `/auth/logout`, `/auth/verify`). |
+| **Student Portal Service** | Lets logged-in students view their marks and enroll in or drop courses. | REST API (`/students/{id}/marks`, `/enrollments`). |
+| **Admin Panel Service** | Lets admins manage students, courses, and faculty; kicks off notifications when data changes. | REST API (`/admin/students`, `/admin/courses`, `/admin/faculty`). |
+| **Email Notification Service** | Sends emails when marks update or enrollment status changes. | Async message consumer (listens on an internal event queue), plus a REST API as a synchronous fallback. |
+| **Audit Log Service** | Logs every admin action with a timestamp, who did it, and what changed — for compliance and for debugging later. | Async message consumer on the same admin-action event queue. |
+| **Relational Database (Primary + Replica)** | Stores all student, course, enrollment, and marks data with full ACID guarantees. | SQL, but only ever touched through service-layer DAOs — never directly from the presentation layer. |
+| **Shared Cache (Redis)** | Holds session tokens and frequently-read data (like published result sets) so the database isn't hammered during peak load. | Key-value GET/SET, called by whichever service needs it. |
 
 ---
 
@@ -58,83 +58,83 @@ At 50,000 concurrent users, the risk of a single point of failure in a monolith 
 
 **Layer 1 — Presentation Layer**
 
-*What it does:* Receives HTTP requests from the client (browser or mobile app) through the API Gateway, validates the format of incoming data (e.g., required fields present, data types correct), and serialises outgoing data to JSON. It does not contain business logic.
+*What it does:* Takes HTTP requests coming in through the API Gateway, checks the shape of the incoming data (required fields present, correct types), and serialises whatever goes back out to JSON. No business logic lives here.
 
-*Input:* Raw HTTP request with JWT token in the Authorization header and, where applicable, a JSON request body (e.g., `{ "course_code": "CS303" }`).
+*Input:* A raw HTTP request with a JWT in the Authorization header, and a JSON body where relevant (e.g. `{ "course_code": "CS303" }`).
 
-*Output:* A structured HTTP response (JSON body + appropriate status code) produced by calling into the Business Layer.
+*Output:* A proper HTTP response (JSON body + the right status code), built from whatever the Business Layer hands back.
 
 **Layer 2 — Business Logic Layer**
 
-*What it does:* Enforces all domain rules — verifying the JWT is valid and not expired (by calling the Authentication Service), checking enrollment prerequisites, enforcing course capacity limits, and computing any derived data (e.g., grade letter from marks). This layer is entirely independent of HTTP and database technology.
+*What it does:* Handles all the actual rules — checking the JWT is valid and not expired (via the Authentication Service), checking prerequisites are met, enforcing course capacity, and working out anything derived like a letter grade from marks. Nothing here knows or cares about HTTP or the database.
 
-*Input:* Plain domain objects or primitive values received from the Presentation Layer (e.g., `student_id: int`, `course_code: str`).
+*Input:* Plain domain objects or values passed down from the Presentation Layer (`student_id: int`, `course_code: str`, that kind of thing).
 
-*Output:* Domain objects or exceptions passed back to the Presentation Layer, and data-access calls made downward to the Data Access Layer.
+*Output:* Domain objects (or exceptions) back up to the Presentation Layer, and calls down to the Data Access Layer when it needs data.
 
 **Layer 3 — Data Access Layer (DAL)**
 
-*What it does:* Translates domain operations into SQL queries against the relational database (or cache lookups against Redis). It exposes repository interfaces (see Task 2.3b) so that the Business Layer never knows whether data comes from a database, a cache, or a test fixture. It handles connection pooling, query parameterisation, and result mapping.
+*What it does:* Turns domain operations into actual SQL against the database (or lookups against Redis). It exposes repository interfaces (see Task 2.3b) so the Business Layer genuinely doesn't know or care whether it's talking to a real database, a cache, or a test fixture. Also handles connection pooling, parameterising queries, and mapping results back to objects.
 
-*Input:* Method calls from the Business Layer (e.g., `enrollment_repository.find_by_student(student_id)`).
+*Input:* Method calls from the Business Layer, e.g. `enrollment_repository.find_by_student(student_id)`.
 
-*Output:* Populated domain objects or `None`/exceptions returned to the Business Layer; SQL statements sent to the database.
+*Output:* Populated domain objects (or `None`/an exception) back to the Business Layer; actual SQL sent to the database.
 
 ---
 
 ### 2.2c — Horizontal vs Vertical Scaling and Load Balancing
 
-**Scaling strategy: Horizontal scaling**
+**Going with: horizontal scaling**
 
-For 50,000 concurrent users, horizontal scaling (adding more web server instances) is the correct choice for the following reasons:
+At 50,000 concurrent users, adding more web server instances is the right call, for a few reasons:
 
-- Vertical scaling (increasing CPU and RAM on a single server) hits hardware limits quickly and requires downtime during upgrades. A single large server is also a single point of failure.
-- Horizontal scaling allows new instances to be added dynamically (elastically) in response to demand, and each instance is commodity hardware, reducing cost.
-- Stateless web servers (with session state stored externally in Redis) can be added and removed freely without data loss.
+- Vertical scaling (bigger CPU/RAM on one box) hits a ceiling fast and usually needs downtime to upgrade. One big server is also, by definition, a single point of failure.
+- Horizontal scaling lets you add instances on the fly as demand shifts, and each one is just commodity hardware, which keeps cost down.
+- Since the web servers are stateless (session state lives externally in Redis), instances can come and go freely without losing any data.
 
-**Load balancing algorithm: Round Robin**
+**Load balancing: Round Robin**
 
-A load balancer (e.g., NGINX or a cloud provider's application load balancer) sits in front of the web server pool and distributes each incoming request to the next server in a circular sequence.
+A load balancer (NGINX, or a cloud provider's application load balancer) sits in front of the server pool and hands out each request to the next server in line.
 
-Round Robin is suitable here because:
-- All requests to the Student Portal (viewing marks, enrolling in courses) are approximately uniform in processing cost — there is no significant skew between heavy and light requests.
-- The web servers are identical instances with equal capacity, so no weighting is needed.
-- Round Robin is simple, has zero overhead, and distributes load evenly under high throughput, which is exactly the pattern during result publication.
+Round Robin works well here because:
+- Requests to the Student Portal — viewing marks, enrolling in a course — cost roughly the same to process; there's no big split between heavy and light requests.
+- All the web server instances are identical with the same capacity, so there's no need to weight anything.
+- It's simple, has essentially zero overhead, and spreads load evenly under high throughput — which is exactly what's happening during result publication.
 
-If request costs were highly variable (e.g., some requests triggering expensive report generation), Least Connections would be preferable. For SARS's uniform workload, Round Robin is optimal.
+If request cost varied a lot (say, some requests kicking off an expensive report), Least Connections would make more sense. But since SARS's workload here is pretty uniform, Round Robin is the better fit.
 
 ---
 
 ### 2.2d — Elasticity During Off-Peak and Peak Periods
 
-Elasticity is the ability of the system to automatically provision additional resources when load increases and release those resources when load decreases, paying only for what is used.
+Elasticity just means the system can spin up more resources automatically when load goes up, and let them go again when load drops — so you're only paying for what you're actually using.
 
-**During semester break (off-peak):** Very few users access SARS. An auto-scaling policy (configured in cloud infrastructure such as AWS Auto Scaling or Kubernetes Horizontal Pod Autoscaler) detects that CPU utilisation and request rate are low, and gradually terminates excess web server instances until a minimum baseline (e.g., two instances for availability) remains. The cost of running the Student Portal drops proportionally.
+**Semester break (off-peak):** Barely anyone's touching SARS. An auto-scaling policy (AWS Auto Scaling, Kubernetes HPA, whatever's in use) notices CPU and request rate are low and gradually spins down extra web server instances until it's back at some minimum baseline — say, two instances just for availability's sake. Running cost drops right along with it.
 
-**During result publication (peak):** The auto-scaler detects rising CPU utilisation or request queue depth crossing a threshold. It provisions additional web server instances within minutes (or seconds, if pre-warmed containers are used). The load balancer automatically registers new instances and begins routing traffic to them.
+**Result publication (peak):** The auto-scaler picks up on rising CPU usage or a growing request queue crossing some threshold, and spins up more instances within minutes (or seconds, if containers are pre-warmed). The load balancer picks up the new instances automatically and starts sending them traffic.
 
-This elasticity means the university pays for large-scale infrastructure only on the few days per semester when result publication occurs, rather than provisioning for peak capacity year-round. The database tier handles peak read load through the read replica, and the cache layer absorbs repeated reads of the same published result set, reducing database pressure during the surge.
-
----
-
-### 2.2e — Session Affinity Problem and Resolution Strategies
-
-**The problem: Session inconsistency (sticky session mismatch)**
-
-When a student logs in and Server A handles the request, Server A creates a session record in its local in-memory store and returns a session cookie to the student's browser. When the student's next request is routed by Round Robin to Server B, Server B has no record of that session and treats the student as unauthenticated, forcing a re-login. This problem is called **session affinity inconsistency** (also described as the stateful session routing problem or sticky session mismatch).
+The upshot: the university only pays for large-scale infrastructure on the handful of days each semester when results actually get published, instead of provisioning for peak capacity all year round. The database handles the extra read load through its replica, and the cache absorbs repeated reads of the same published results, so the database doesn't take the full brunt of the surge.
 
 ---
 
-**Strategy 1 — Routing-based: Sticky sessions (session affinity at the load balancer)**
+### 2.2e — The Session Affinity Problem, and How to Fix It
 
-The load balancer is configured to inspect each request's session cookie and always route requests from the same session to the same server (Server A in the example above). This is called sticky sessions or session affinity.
+**The problem: sessions not matching up across servers**
 
-*Trade-off:* Sticky sessions undermine even load distribution. If Server A accumulates many long-lived sessions while Server B has fewer, Server A carries a disproportionate share of the load even though round-robin was chosen for balance. More critically, if Server A crashes, all sessions pinned to it are lost and those students must re-authenticate, reducing fault tolerance.
+Say a student logs in and Server A handles it — Server A creates a session in its own local memory and hands back a session cookie. Then Round Robin sends the student's next request to Server B, which has no idea that session exists, so it treats the student as logged out and forces a re-login. This is the **session affinity problem** (sometimes called stateful session routing, or sticky-session mismatch).
 
 ---
 
-**Strategy 2 — Storage-based: Centralised external session store**
+**Option 1 — Sticky sessions (handle it at the load balancer)**
 
-All web servers share a single external session store (such as an in-memory key-value cache). When a student logs in on Server A, the session record is written to the shared store, not to Server A's local memory. When the next request reaches Server B, Server B reads the same session record from the shared store and authenticates the student successfully. The load balancer remains stateless and continues using round-robin.
+Configure the load balancer to check each request's session cookie and always send that session back to the same server it started on (Server A, in this case). That's what "sticky sessions" or "session affinity" means.
 
-*Trade-off:* The shared session store becomes an additional infrastructure component that must itself be made highly available (e.g., with a primary-replica pair or cluster). Its failure would invalidate all active sessions across all servers simultaneously. There is also a small latency cost for every request due to the network round-trip to the external store, and the store must be provisioned to handle 50,000 concurrent session lookups at peak.
+*Trade-off:* This messes with even load distribution — the whole reason Round Robin was chosen in the first place. If Server A ends up holding a lot of long-lived sessions while Server B has fewer, Server A carries more than its fair share of the load. Worse, if Server A goes down, every session pinned to it is just gone, and those students all have to log in again — not great for fault tolerance.
+
+---
+
+**Option 2 — Shared external session store**
+
+All the web servers point at one shared external store (an in-memory key-value cache, say) for session data. When a student logs in on Server A, the session gets written there instead of to Server A's local memory. When the next request lands on Server B, it just reads the same session record from that shared store and the student's still authenticated. The load balancer stays stateless and keeps doing Round Robin as normal.
+
+*Trade-off:* Now that shared store is its own piece of infrastructure that needs to be highly available too (primary-replica, or a cluster). If it goes down, every active session across every server disappears at once. There's also a small latency hit on every request from the network round-trip to that store, and it needs to be sized to handle 50,000 concurrent session lookups at peak without falling over.
