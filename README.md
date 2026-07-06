@@ -14,15 +14,15 @@
 
 ## Architecture Decisions (Task 2.1)
 
-SARS is designed as a microservices application deployed behind an API Gateway. The three core modules — Authentication, Student Portal, and Admin Panel — are independent services that communicate over REST. Two supporting services, Email Notification and Audit Log, consume events asynchronously.
+SARS is built as a microservices app sitting behind an API Gateway. The three core pieces — Authentication, Student Portal, and Admin Panel — are separate services talking to each other over REST. Two supporting services, Email Notification and Audit Log, just listen for events asynchronously rather than being called directly.
 
-Microservices were chosen over a monolith for three reasons. First, independent deployment allows the team to push fixes to the Admin Panel without redeploying the Student Portal, eliminating unnecessary risk during result publication. Second, fault isolation ensures that a crash in the Email Notification service does not take down the Student Portal. Third, horizontal scaling can be applied selectively: during result publication only the Student Portal and Authentication services need to scale out; the Admin Panel can run at minimum capacity.
+I went with microservices over a monolith for a few reasons. First, being able to deploy independently means the team can push a fix to the Admin Panel without touching the Student Portal — which matters a lot during result publication, when you really don't want to be redeploying things that don't need to change. Second, fault isolation means a crash in Email Notification doesn't take the Student Portal down with it. Third, you can scale selectively — during result publication, only the Student Portal and Authentication services actually need more capacity, so the Admin Panel can just sit at whatever its normal load is.
 
-The non-functional requirements drive every major design choice:
+The non-functional requirements basically drove every big decision here:
 
-- Scalability: horizontal auto-scaling of stateless web server instances behind a round-robin load balancer, with session state offloaded to a shared external cache.
-- Availability: primary-replica database replication, at least two instances of every critical service, and an external session store that is itself replicated.
-- Security: JWT-based authentication issued by a dedicated Authentication Service; all tokens verified at the API Gateway before requests reach downstream services; admin actions logged to an immutable Audit Log Service.
+- Scalability: stateless web servers auto-scaling horizontally behind a round-robin load balancer, with session state pushed out to a shared external cache instead of living on any one instance.
+- Availability: primary-replica database replication, at least two instances running for every critical service, and a session store that's replicated too (no single point of failure there either).
+- Security: JWT-based auth from a dedicated Authentication Service, tokens checked at the API Gateway before anything reaches the actual services downstream, and admin actions logged to an audit log that can't be altered after the fact.
 
 ---
 
@@ -30,27 +30,27 @@ The non-functional requirements drive every major design choice:
 
 ### Student class — Single Responsibility Principle (SRP)
 
-The Student class stores student data and provides domain queries (average marks, enrollment checks). It contains no methods for sending email, writing to the database, or formatting HTTP responses. Those concerns belong in separate services and repositories. If the email strategy changes, Student is untouched.
+Student just holds student data and answers domain questions about it — average marks, whether they're enrolled somewhere, that kind of thing. It doesn't send emails, write to a database, or format an HTTP response. Those all live elsewhere. If the email logic changes later, Student doesn't need to.
 
 ### Enrollment class — Open/Closed Principle (OCP)
 
-Enrollment defines the core concept of a student-course pairing with marks. WaitlistedEnrollment extends it with wait-list position without modifying any Enrollment code. Existing code that handles Enrollment objects works unchanged with WaitlistedEnrollment instances because of Liskov Substitution (LSP): WaitlistedEnrollment is an Enrollment in every meaningful sense and adds behaviour rather than changing it.
+Enrollment covers the basic idea of a student paired with a course and a mark. WaitlistedEnrollment builds on that by adding a wait-list position, without touching any of Enrollment's existing code. And because of Liskov Substitution (LSP), anything written to handle an Enrollment object also works fine with a WaitlistedEnrollment — it's still an Enrollment in every way that matters, just with something extra bolted on rather than something changed.
 
 ### EnrollmentRepository interface — Dependency Inversion Principle (DIP)
 
-The Business Logic Layer and the Enrollment-related use cases depend on the abstract EnrollmentRepository interface, not on any concrete class. InMemoryEnrollmentRepository is used in tests; a PostgresEnrollmentRepository would be used in production. Swapping the database driver requires only a new concrete class; no business logic changes. This also enables straightforward unit testing: inject InMemoryEnrollmentRepository and no database connection is needed.
+The business logic layer depends on the abstract EnrollmentRepository interface, not on any specific implementation. Tests use InMemoryEnrollmentRepository; production would use something like PostgresEnrollmentRepository. Swapping out the database driver just means writing a new concrete class — none of the business logic has to change. It also makes testing a lot easier: plug in InMemoryEnrollmentRepository and you don't need an actual database connection at all.
 
 ### Interface Segregation Principle (ISP)
 
-The MarksObserver interface in observer_demo.py defines only one method: update(student_id, new_marks). Observers are never forced to implement methods they do not use.
+MarksObserver, in observer_demo.py, only has one method: update(student_id, new_marks). No observer is ever stuck implementing a method it has no use for.
 
 ---
 
 ## Observer Pattern Rationale (Task 2.3d)
 
-The Admin Panel's responsibility ends at persisting a marks change and announcing that it occurred. Without the Observer pattern, the Admin Panel would call EmailService.send() and AuditLogService.write() directly. Every new notification channel would require modifying Admin Panel code, violating SRP and OCP.
+The Admin Panel's job stops at saving a marks change and announcing that it happened. Without the Observer pattern, it would have to call EmailService.send() and AuditLogService.write() directly — and every time you wanted a new notification channel, you'd be back in the Admin Panel code again, which breaks both SRP and OCP pretty quickly.
 
-With the Observer pattern, the Admin Panel holds a reference only to MarksUpdateNotifier (the subject). EmailNotifier and AuditLogNotifier register as observers. When marks change, notify_all() dispatches the event to every registered observer. Adding an SMS channel requires writing SMSNotifier and calling register() — no Admin Panel code changes. Removing a channel at runtime requires only deregister(). The Admin Panel is completely decoupled from notification delivery.
+With Observer, the Admin Panel only holds a reference to MarksUpdateNotifier (the subject). EmailNotifier and AuditLogNotifier just register themselves as observers. When marks change, notify_all() fires the event out to everyone registered. Want to add SMS notifications later? Write an SMSNotifier and call register() — no changes needed in the Admin Panel. Want to drop a channel? Just deregister() it. The Admin Panel never has to know or care how notifications actually get delivered.
 
 ---
 
@@ -58,24 +58,24 @@ With the Observer pattern, the Admin Panel holds a reference only to MarksUpdate
 
 ### 2.4a — Database Redundancy
 
-SARS uses a primary-replica replication topology. The primary server handles all writes; one or more read replicas handle read traffic. Data is replicated continuously. If the primary fails, the replica is promoted to primary and read/write requests are redirected. Point-in-time recovery from the write-ahead log (WAL) can recover any transactions that were committed on the primary but not yet replicated.
+SARS runs primary-replica replication. The primary handles all the writes, one or more replicas handle read traffic, and data streams over to them continuously. If the primary goes down, a replica gets promoted and read/write traffic gets redirected there. Point-in-time recovery from the write-ahead log (WAL) can recover anything that was committed on the primary but hadn't made it to the replica yet.
 
 ### 2.4b — Fault Isolation in Microservices
 
-The specific property that allows the Student Portal to continue operating when the Email Notification service crashes is fault isolation (bulkhead isolation). Each service runs in its own process. A crash in one service terminates only that process; other services are unaffected.
+What actually lets the Student Portal keep running when Email Notification crashes is fault isolation (or bulkhead isolation, if you want the more specific term). Each service is its own process, so a crash in one only kills that process — everything else keeps going.
 
-In a monolith, all modules share the same process and heap. An unhandled exception or resource exhaustion in the email module can propagate up the call stack and crash the entire application, taking down the Student Portal and Authentication modules simultaneously.
+In a monolith, everything shares one process and one heap. An unhandled exception or a memory leak in the email module can crawl up the call stack and take the whole app down with it — Student Portal, Authentication, all of it, at once.
 
-At the call site in the Student Portal, the code that calls the Email Notification service must wrap the call in a try-except block. If the call raises a network timeout or connection error, the Student Portal catches it, logs the failure, and continues returning the marks or enrollment response to the student. The email failure is treated as a non-critical side effect. The primary operation completes successfully; the secondary operation fails locally and silently without propagating into the main execution path.
+Wherever the Student Portal calls out to Email Notification, that call needs to sit inside a try-except. If it times out or the connection drops, the Student Portal just logs it and moves on, still returning the marks or enrollment data the student actually asked for. The email failure is treated as something that doesn't matter to the main flow — it fails quietly on its own without dragging the rest of the request down with it.
 
 ### 2.4c — Synchronous vs Asynchronous Replication
 
-In synchronous replication every write is forwarded to the replica, which must acknowledge receipt before the primary confirms success to the application. This guarantees zero replica lag for acknowledged writes. The trade-off is write latency: every write must wait for a replica round-trip, which increases response time for high-throughput write workloads such as bulk marks imports.
+With synchronous replication, every write goes to the replica and has to be acknowledged there before the primary tells the application "done." That guarantees zero lag on anything that's been acknowledged, but it costs you in latency — every write waits on a round trip to the replica, which really adds up if you're doing something write-heavy like a bulk marks import.
 
-If the primary crashes unexpectedly before the replica has received the last committed transaction:
+Now say the primary crashes before the replica gets the last committed transaction:
 
-(i) The replica holds all data up to the last transaction it successfully acknowledged. Any transactions committed on the primary after the last acknowledgement are absent from the replica.
+(i) The replica only has data up through the last transaction it actually acknowledged. Anything the primary committed after that last ack simply isn't there.
 
-(ii) A student reading from the newly promoted replica sees data as it stood at the last replicated transaction. Marks updates that were committed only on the primary appear to have never occurred.
+(ii) If a student reads from the newly-promoted replica, they'll see things as they stood at that last replicated point — any marks updates that only made it to the primary just look like they never happened.
 
-(iii) The database administrator must inspect the crashed primary's write-ahead log (WAL) or binary log and compare it with the replica's last received log position. If the WAL files on the crashed primary are accessible, the DBA applies the missing transactions to the promoted replica using point-in-time recovery, restoring full consistency. If the log files are inaccessible due to storage failure, the DBA must acknowledge the data loss, declare the replica at its last known consistent state as the new authoritative primary, and arrange for any affected data to be re-entered or re-imported through application-level processes.
+(iii) At that point the DBA needs to dig into the crashed primary's WAL or binary log and compare it against wherever the replica left off. If those log files are still reachable, the missing transactions can be replayed onto the promoted replica via point-in-time recovery, and everything ends up consistent again. If the logs are gone too — say, because of a storage failure — then the DBA has to accept the data loss, treat the replica's last known state as the new source of truth, and get whatever was lost re-entered or re-imported through the application itself.
